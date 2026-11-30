@@ -16,6 +16,7 @@
 #include <linux/sched/cpufreq.h>
 #include <trace/events/power.h>
 #include <linux/sched/sysctl.h>
+#include <linux/oplus_sched_assist.h>
 
 struct sugov_tunables {
 	struct gov_attr_set	attr_set;
@@ -385,12 +386,20 @@ unsigned long schedutil_cpu_util(int cpu, unsigned long util_cfs,
 	 * frequency will be gracefully reduced with the utilization decay.
 	 */
 	util = util_cfs + cpu_util_rt(rq);
-	if (type == FREQUENCY_UTIL)
+	if (type == FREQUENCY_UTIL) {
 #ifdef CONFIG_SCHED_TUNE
 		util += schedtune_cpu_margin_with(util, cpu, p);
-#else
+#endif
+#ifdef CONFIG_UCLAMP_TASK
 		util = uclamp_rq_util_with(rq, util, p);
 #endif
+		if (p) {
+			unsigned long ux_min = oplus_ux_min_util(p);
+
+			if (ux_min > util)
+				util = ux_min;
+		}
+	}
 
 	dl_util = cpu_util_dl(rq);
 
@@ -939,6 +948,10 @@ static ssize_t down_rate_limit_us_store(struct gov_attr_set *attr_set,
 	if (kstrtouint(buf, 10, &rate_limit_us))
 		return -EINVAL;
 
+	/* Enforce a floor of 5000us so init.qcom.post_boot.sh cannot zero it and cause UI jitter */
+	if (rate_limit_us < 5000)
+		rate_limit_us = 5000;
+
 	tunables->down_rate_limit_us = rate_limit_us;
 
 	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook) {
@@ -1256,8 +1269,9 @@ static int sugov_init(struct cpufreq_policy *policy)
 		goto stop_kthread;
 	}
 
-	tunables->up_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
-	tunables->down_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
+	/* Fast ramp-up (500us) for 120Hz responsiveness; 5000us down-rate prevents stutter */
+	tunables->up_rate_limit_us = 500;
+	tunables->down_rate_limit_us = 5000;
 	tunables->hispeed_load = DEFAULT_HISPEED_LOAD;
 	tunables->hispeed_freq = 0;
 

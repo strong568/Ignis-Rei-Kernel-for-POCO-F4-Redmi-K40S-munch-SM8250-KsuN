@@ -205,6 +205,7 @@ ui_print "--------------------------------------";
 ui_print "- Flashing kernel...";
 split_boot;
 patch_cmdline "e404_args" "e404_args=${rom_arg:-rom_aosp},dtbo_oem,dtb_def,batt_def";
+patch_cmdline "audit" "audit=0";
 flash_boot;
 
 chmod 644 /proc/oplusVersion/* 2>/dev/null
@@ -222,6 +223,61 @@ chmod 666 /proc/oplus_afs_config/afs_config 2>/dev/null
 chmod 666 /proc/oplus_mem/memory_monitor 2>/dev/null
 chmod 666 /proc/devinfo/lcd* 2>/dev/null
 chmod 666 /sys/class/oplus_chg/*/* 2>/dev/null
+pm disable com.oplus.audio.dolbyservice 2>/dev/null || true
+settings put global hidden_api_policy 1 2>/dev/null || true
+
+# Post-boot tuning service for KernelSU/Magisk/APatch (ensures uclamp & vm.page-cluster persistence)
+if [ -d /data/adb/service.d ]; then
+    cat << 'EOF_POSTBOOT' > /data/adb/service.d/99-ignis-rei.sh
+#!/system/bin/sh
+while [ "$(getprop sys.boot_completed)" != "1" ]; do
+    sleep 2
+done
+sleep 3
+for p in /sys/devices/system/cpu/cpufreq/policy*/schedutil/down_rate_limit_us; do
+    [ -f "$p" ] && echo 5000 > "$p" 2>/dev/null
+done
+[ -f /dev/cpuctl/top-app/cpu.uclamp.min ] && echo 10 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null
+[ -f /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive ] && echo 1 > /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 2>/dev/null
+sysctl -w vm.page-cluster=0 2>/dev/null || true
+sysctl -w vm.swappiness=100 2>/dev/null || true
+sysctl -w vm.vfs_cache_pressure=60 2>/dev/null || true
+sysctl -w vm.dirty_background_ratio=5 2>/dev/null || true
+sysctl -w vm.dirty_ratio=15 2>/dev/null || true
+sysctl -w vm.watermark_boost_factor=0 2>/dev/null || true
+sysctl -w vm.watermark_scale_factor=150 2>/dev/null || true
+sysctl -w vm.min_free_kbytes=65536 2>/dev/null || true
+chmod 666 /proc/oplus_scheduler/sched_assist/* 2>/dev/null || true
+chmod 666 /proc/oplus_scheduler/sched_assist/audio/* 2>/dev/null || true
+chmod 666 /proc/oplus_frame_boost/* 2>/dev/null || true
+chmod 666 /proc/fg_uid/* 2>/dev/null || true
+chmod 666 /proc/oplus_uc/* 2>/dev/null || true
+chmod 666 /sys/class/oplus_chg/*/* 2>/dev/null || true
+EOF_POSTBOOT
+    chmod 755 /data/adb/service.d/99-ignis-rei.sh
+fi
+
+if [ "$BOOTMODE" = "true" ]; then
+    for p in /sys/devices/system/cpu/cpufreq/policy*/schedutil/down_rate_limit_us; do
+        [ -f "$p" ] && echo 5000 > "$p" 2>/dev/null
+    done
+    [ -f /dev/cpuctl/top-app/cpu.uclamp.min ] && echo 10 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null
+    [ -f /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive ] && echo 1 > /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 2>/dev/null
+    sysctl -w vm.page-cluster=0 2>/dev/null || true
+    sysctl -w vm.swappiness=100 2>/dev/null || true
+    sysctl -w vm.vfs_cache_pressure=60 2>/dev/null || true
+    sysctl -w vm.dirty_background_ratio=5 2>/dev/null || true
+    sysctl -w vm.dirty_ratio=15 2>/dev/null || true
+sysctl -w vm.watermark_boost_factor=0 2>/dev/null || true
+sysctl -w vm.watermark_scale_factor=150 2>/dev/null || true
+sysctl -w vm.min_free_kbytes=65536 2>/dev/null || true
+    chmod 666 /proc/oplus_scheduler/sched_assist/* 2>/dev/null || true
+    chmod 666 /proc/oplus_scheduler/sched_assist/audio/* 2>/dev/null || true
+    chmod 666 /proc/oplus_frame_boost/* 2>/dev/null || true
+    chmod 666 /proc/fg_uid/* 2>/dev/null || true
+    chmod 666 /proc/oplus_uc/* 2>/dev/null || true
+fi
+
 
 ui_print " ";
 ui_print "  ===========================================";
