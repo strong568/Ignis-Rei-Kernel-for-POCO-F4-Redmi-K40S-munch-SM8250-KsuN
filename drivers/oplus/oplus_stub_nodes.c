@@ -12,6 +12,7 @@
 #include <linux/seq_file.h>
 #include <linux/version.h>
 #include <linux/notifier.h>
+#include <linux/e404_attributes.h>
 #include <linux/sysctl.h>
 #include <linux/thermal.h>
 #include <linux/mm.h>
@@ -34,7 +35,6 @@ static struct device *oplus_chg_common_dev;
 static struct device *oplus_chg_ac_dev;
 static struct device *oplus_chg_wireless_dev;
 static struct device *oplus_chg_gauge_dev;
-static struct kobject *oplus_display_kobj;
 
 static struct notifier_block psy_nb;
 static bool usb_attr_added = false;
@@ -108,6 +108,20 @@ static bool is_charger_online(void) {
 	return online;
 }
 
+static bool is_pc_port_online(void) {
+	struct power_supply *psy;
+	union power_supply_propval val = { 0 };
+	bool online = false;
+
+	psy = power_supply_get_by_name("pc_port");
+	if (psy) {
+		if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &val) && val.intval > 0)
+			online = true;
+		power_supply_put(psy);
+	}
+	return online;
+}
+
 static int get_usb_type(void) {
 	struct power_supply *psy;
 	union power_supply_propval val = { 0 };
@@ -115,6 +129,9 @@ static int get_usb_type(void) {
 
 	if (!is_charger_online())
 		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	if (is_pc_port_online())
+		return POWER_SUPPLY_USB_TYPE_SDP;
 
 	psy = power_supply_get_by_name("usb");
 	if (psy) {
@@ -162,6 +179,9 @@ static int get_adapter_power_w(void) {
 
 	if (!is_charger_online())
 		return 0;
+
+	if (is_pc_port_online())
+		return 5;
 
 	psy = power_supply_get_by_name("usb");
 	if (psy) {
@@ -320,6 +340,19 @@ static const struct file_operations dummy_sink_fops = {
     .write = dummy_sink_write,
     .unlocked_ioctl = dummy_sink_ioctl,
     .compat_ioctl = dummy_sink_ioctl,
+    .llseek = generic_file_llseek,
+};
+
+static const struct file_operations dummy_zero_ro_fops = {
+    .read = dummy_zero_read,
+    .llseek = generic_file_llseek,
+};
+
+static ssize_t task_cpustats_read(struct file *file, char __user *buf, size_t count, loff_t *ppos) {
+    return 0;
+}
+static const struct file_operations task_cpustats_fops = {
+    .read = task_cpustats_read,
     .llseek = generic_file_llseek,
 };
 
@@ -1283,7 +1316,7 @@ static ssize_t vbat_pwr_show(struct device *dev, struct device_attribute *attr, 
 static DEVICE_ATTR_RO(vbat_pwr);
 
 static ssize_t plc_show(struct device *dev, struct device_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "0\n");
+	return scnprintf(buf, PAGE_SIZE, "status=0\n");
 }
 static DEVICE_ATTR_RO(plc);
 
@@ -1473,9 +1506,15 @@ static ssize_t wireless_power_show(struct device *dev, struct device_attribute *
 }
 static DEVICE_ATTR_RO(wireless_power);
 
+static ssize_t max_w_power_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	return scnprintf(buf, PAGE_SIZE, "0\n");
+}
+static DEVICE_ATTR_RO(max_w_power);
+
 static struct attribute *oplus_chg_wireless_attrs[] = {
 	&dev_attr_wireless_online.attr,
 	&dev_attr_wireless_power.attr,
+	&dev_attr_max_w_power.attr,
 	NULL,
 };
 static const struct attribute_group oplus_chg_wireless_group = {
@@ -1500,65 +1539,6 @@ static struct attribute *oplus_chg_gauge_attrs[] = {
 };
 static const struct attribute_group oplus_chg_gauge_group = {
 	.attrs = oplus_chg_gauge_attrs,
-};
-
-static ssize_t oplus_display_zero_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "0\n");
-}
-static ssize_t oplus_display_one_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "1\n");
-}
-static ssize_t oplus_display_serial_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "0000000000\n");
-}
-static ssize_t oplus_display_max_brightness_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "2047\n");
-}
-static ssize_t oplus_display_dummy_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t count) {
-	return count;
-}
-
-static struct kobj_attribute oplus_display_adfr_attr = __ATTR(adfr, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_dimlayer_bl_attr = __ATTR(dimlayer_bl_en, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_dimlayer_hbm_attr = __ATTR(dimlayer_hbm, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_hbm_attr = __ATTR(hbm, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_seed_attr = __ATTR(seed, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_sau_closebl_attr = __ATTR(sau_closebl_node, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_fppress_attr = __ATTR(oplus_notify_fppress, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_power_status_attr = __ATTR(power_status, 0664, oplus_display_one_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_serial_attr = __ATTR(panel_serial_number, 0444, oplus_display_serial_show, NULL);
-static struct kobj_attribute oplus_display_cabc_attr = __ATTR(cabc, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_esd_attr = __ATTR(esd, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_ffl_attr = __ATTR(ffl, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_dynamic_osc_attr = __ATTR(dynamic_osc_clock, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_aod_light_attr = __ATTR(aod_light_mode_set, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_panel_pwr_attr = __ATTR(panel_pwr, 0664, oplus_display_one_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_dsi_cmd_attr = __ATTR(dsi_cmd, 0664, oplus_display_zero_show, oplus_display_dummy_store);
-static struct kobj_attribute oplus_display_max_bright_attr = __ATTR(max_brightness, 0444, oplus_display_max_brightness_show, NULL);
-
-static struct attribute *oplus_display_attrs[] = {
-	&oplus_display_adfr_attr.attr,
-	&oplus_display_dimlayer_bl_attr.attr,
-	&oplus_display_dimlayer_hbm_attr.attr,
-	&oplus_display_hbm_attr.attr,
-	&oplus_display_seed_attr.attr,
-	&oplus_display_sau_closebl_attr.attr,
-	&oplus_display_fppress_attr.attr,
-	&oplus_display_power_status_attr.attr,
-	&oplus_display_serial_attr.attr,
-	&oplus_display_cabc_attr.attr,
-	&oplus_display_esd_attr.attr,
-	&oplus_display_ffl_attr.attr,
-	&oplus_display_dynamic_osc_attr.attr,
-	&oplus_display_aod_light_attr.attr,
-	&oplus_display_panel_pwr_attr.attr,
-	&oplus_display_dsi_cmd_attr.attr,
-	&oplus_display_max_bright_attr.attr,
-	NULL,
-};
-
-static const struct attribute_group oplus_display_group = {
-	.attrs = oplus_display_attrs,
 };
 
 static ssize_t usb_quick_charge_type_show(struct device *dev, struct device_attribute *attr, char *buf) {
@@ -1653,6 +1633,9 @@ static int __init oplus_stub_nodes_init(void) {
     struct proc_dir_entry *charger_dir, *oplus_hans, *proc_theia;
     int rc;
 
+    if (!early_oplus_port)
+        return 0;
+
     set_proc_owner(proc_create("bootprof", 0666, NULL, &dummy_sink_fops));
     set_proc_owner(proc_create("opbootfrom", 0444, NULL, &opbootfrom_fops));
     set_proc_owner(proc_create("shell-temp", 0666, NULL, &shell_temp_fops));
@@ -1660,6 +1643,15 @@ static int __init oplus_stub_nodes_init(void) {
     set_proc_owner(proc_create("theiaPwkReport", 0666, NULL, &dummy_sink_fops));
     set_proc_owner(proc_create("shutdown_detect", 0666, NULL, &dummy_sink_fops));
     set_proc_owner(proc_create("pwkMonitorParam", 0666, NULL, &dummy_sink_fops));
+    set_proc_owner(proc_create("task_cpustats", 0444, NULL, &task_cpustats_fops));
+
+    {
+        struct proc_dir_entry *proc_wireless = proc_mkdir("wireless", NULL);
+        if (proc_wireless) {
+            set_proc_owner(proc_wireless);
+            set_proc_owner(proc_create("enable_tx", 0444, proc_wireless, &dummy_zero_ro_fops));
+        }
+    }
 
     /* Register real horae shell thermal zones backed by munch thermistors */
     shell_tz_front = thermal_zone_device_register("shell_front", 0, 0,
@@ -1756,18 +1748,10 @@ static int __init oplus_stub_nodes_init(void) {
 		oplus_chg_gauge_dev = oplus_chg_create_dev("gauge", 5, &oplus_chg_gauge_group);
     }
 
-    /* Oplus Display private sysfs API (ColorOS 16/17 Luminous Rendering / SurfaceFlinger) */
-    oplus_display_kobj = kobject_create_and_add("oplus_display", kernel_kobj);
-    if (oplus_display_kobj) {
-        rc = sysfs_create_group(oplus_display_kobj, &oplus_display_group);
-        if (rc)
-            pr_warn("oplus_stub: failed to create oplus_display sysfs group: %d\n", rc);
-        else {
-            rc = sysfs_create_link(kernel_kobj, oplus_display_kobj, "oppo_display");
-            if (rc)
-                pr_debug("oplus_stub: oppo_display alias link failed: %d\n", rc);
-        }
-    }
+    /* Do NOT create dummy /sys/kernel/oplus_display or /sys/kernel/oppo_display:
+     * ColorOS 17 probes /sys/kernel/oplus_display when present, which conflicts
+     * with Xiaomi's mi_dsi_panel / panel0-backlight brightness control on munch.
+     */
 
 	psy_nb.notifier_call = psy_notifier_call;
 	rc = power_supply_reg_notifier(&psy_nb);
@@ -1813,12 +1797,6 @@ static void __exit oplus_stub_nodes_exit(void) {
 			device_remove_file(&batt_psy->dev, &dev_attr_batt_rm);
 			power_supply_put(batt_psy);
 		}
-	}
-
-	sysfs_remove_link(kernel_kobj, "oppo_display");
-	if (oplus_display_kobj) {
-		sysfs_remove_group(oplus_display_kobj, &oplus_display_group);
-		kobject_put(oplus_display_kobj);
 	}
 
 	if (oplus_chg_class && oplus_chg_gauge_dev) {

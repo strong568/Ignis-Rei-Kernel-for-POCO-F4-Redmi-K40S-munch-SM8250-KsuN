@@ -98,15 +98,24 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 			(bd->props.state & BL_CORE_SUSPENDED))
 		brightness = 0;
 
-	if (brightness > display->panel->bl_config.bl_max_level)
-		brightness = display->panel->bl_config.bl_max_level;
+	if (display->panel->bl_config.brightness_max_level > 0 &&
+	    brightness > display->panel->bl_config.brightness_max_level)
+		brightness = display->panel->bl_config.brightness_max_level;
 
-	/* map UI brightness into driver backlight level with rounding */
-	bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
-			display->panel->bl_config.brightness_max_level);
+	if (brightness) {
+		int bl_min = display->panel->bl_config.bl_min_level ? : 1;
+		int bl_range = display->panel->bl_config.bl_max_level - bl_min;
 
-	if (!bl_lvl && brightness)
-		bl_lvl = 1;
+		if (display->panel->bl_config.brightness_max_level > 1) {
+			/* map UI brightness into driver backlight level rounding it */
+			bl_lvl = bl_min + DIV_ROUND_CLOSEST((brightness - 1) * bl_range,
+				display->panel->bl_config.brightness_max_level - 1);
+		} else {
+			bl_lvl = display->panel->bl_config.bl_max_level;
+		}
+	} else {
+		bl_lvl = 0;
+	}
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
@@ -165,6 +174,7 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 	bl_config = &display->panel->bl_config;
 	props.max_brightness = bl_config->brightness_max_level;
 	props.brightness = bl_config->brightness_init_level;
+	props.brightness_clone_backup = 307;
 	snprintf(bl_node_name, BL_NODE_NAME_SIZE, "panel%u-backlight",
 							display_count);
 	c_conn->bl_device = backlight_device_register(bl_node_name, dev->dev,
@@ -181,9 +191,7 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 		SDE_ERROR("Failed to register backlight_clone_cdev: %ld\n",
 				    PTR_ERR(c_conn->cdev_clone));
 		backlight_clone_cdev_unregister(c_conn->cdev_clone);
-		backlight_device_unregister(c_conn->bl_device);
-		c_conn->bl_device = NULL;
-		return -ENODEV;
+		c_conn->cdev_clone = NULL;
 	}
 	return 0;
 }
@@ -1335,9 +1343,8 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 		c_conn->bl_device->props.power = FB_BLANK_UNBLANK;
 		c_conn->bl_device->props.state &= ~BL_CORE_FBBLANK;
 		if (!(display->panel->cur_mode->dsi_mode_flags & DSI_MODE_FLAG_DMS)
-			&& !(display->panel->cur_mode->dsi_mode_flags & DSI_MODE_FLAG_DMS_FPS)){
-			if(c_conn->bl_device->props.brightness != 0)
-			{
+			&& !(display->panel->cur_mode->dsi_mode_flags & DSI_MODE_FLAG_DMS_FPS)) {
+			if (c_conn->bl_device->props.brightness != 0) {
 				backlight_update_status(c_conn->bl_device);
 			}
 		}

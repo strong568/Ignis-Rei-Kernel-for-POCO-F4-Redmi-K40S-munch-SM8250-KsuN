@@ -72,27 +72,47 @@ MAKE_FLAGS=(
     CLANG_TRIPLE=aarch64-linux-gnu-
     CROSS_COMPILE=aarch64-linux-gnu-
     CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+    TARGET_BUILD_VARIANT=user
 )
 
 build_kernel() {
-    local variant="$1" # ksu or noksu
+    local variant="$1" # ksu, noksu, uv-ksu, uv-noksu
     local out_sub="${OUT_DIR}/${variant}"
     mkdir -p "${out_sub}"
 
     echo ">>> Generating defconfig for [${variant}]..."
-    if [ "$variant" = "noksu" ]; then
-        ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
-            arch/arm64/configs/vendor/kona-perf_defconfig \
-            arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
-            arch/arm64/configs/vendor/xiaomi/munch.config \
-            arch/arm64/configs/vendor/xiaomi/noksu.config
-    else
-        ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
-            arch/arm64/configs/vendor/kona-perf_defconfig \
-            arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
-            arch/arm64/configs/vendor/xiaomi/munch.config \
-            arch/arm64/configs/vendor/xiaomi/ksu.config
-    fi
+    case "$variant" in
+        noksu)
+            ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
+                arch/arm64/configs/vendor/kona-perf_defconfig \
+                arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+                arch/arm64/configs/vendor/xiaomi/munch.config \
+                arch/arm64/configs/vendor/xiaomi/noksu.config
+            ;;
+        uv-noksu)
+            ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
+                arch/arm64/configs/vendor/kona-perf_defconfig \
+                arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+                arch/arm64/configs/vendor/xiaomi/munch.config \
+                arch/arm64/configs/vendor/xiaomi/noksu.config \
+                arch/arm64/configs/vendor/xiaomi/uv.config
+            ;;
+        uv-ksu)
+            ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
+                arch/arm64/configs/vendor/kona-perf_defconfig \
+                arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+                arch/arm64/configs/vendor/xiaomi/munch.config \
+                arch/arm64/configs/vendor/xiaomi/ksu.config \
+                arch/arm64/configs/vendor/xiaomi/uv.config
+            ;;
+        *)
+            ./scripts/kconfig/merge_config.sh -m -O "${out_sub}" \
+                arch/arm64/configs/vendor/kona-perf_defconfig \
+                arch/arm64/configs/vendor/xiaomi/sm8250-common.config \
+                arch/arm64/configs/vendor/xiaomi/munch.config \
+                arch/arm64/configs/vendor/xiaomi/ksu.config
+            ;;
+    esac
     make O="${out_sub}" "${MAKE_FLAGS[@]}" olddefconfig
 
     echo ">>> Compiling Kernel [${variant}]..."
@@ -107,9 +127,14 @@ build_kernel() {
 }
 
 package_variant() {
-    local variant="$1" # ksu or noksu
+    local variant="$1" # ksu, noksu, uv-ksu, uv-noksu
     local variant_label="KSU"
-    [ "$variant" = "noksu" ] && variant_label="NoKSU"
+    case "$variant" in
+        noksu) variant_label="NoKSU" ;;
+        uv-ksu) variant_label="UV-KSU" ;;
+        uv-noksu) variant_label="UV-NoKSU" ;;
+        *) variant_label="KSU" ;;
+    esac
 
     echo ">>> Packaging flashable AnyKernel3 zip for [${variant_label}]..."
     local ak3_dir="${OUT_DIR}/AK3_${variant}"
@@ -122,6 +147,14 @@ package_variant() {
 
     # Stage kernel image as MUNCH-Image
     cp -f "${OUT_DIR}/${variant}/arch/arm64/boot/Image" "${ak3_dir}/MUNCH-Image"
+
+    # Ensure hardware DTB and DTBO are staged as MUNCH-dtb and MUNCH-dtbo.img
+    if [ -f "${ROOT_DIR}/anykernel/dtb" ]; then
+        cp -f "${ROOT_DIR}/anykernel/dtb" "${ak3_dir}/MUNCH-dtb"
+    fi
+    if [ -f "${ROOT_DIR}/anykernel/dtbo.img" ]; then
+        cp -f "${ROOT_DIR}/anykernel/dtbo.img" "${ak3_dir}/MUNCH-dtbo.img"
+    fi
 
     # Ensure anykernel.sh is present and executable
     if [ -f "${ROOT_DIR}/anykernel/anykernel.sh" ]; then
@@ -141,16 +174,13 @@ package_variant() {
     echo "  Zip Location: ${OUT_DIR}/${zip_name}"
     echo "================================================="
 
-    # Copy to Windows Desktop and Downloads if running under WSL
+    # Copy full timestamped zip to Desktop (or DESKTOP_OUT_DIR if set)
+    local dest_dir="${DESKTOP_OUT_DIR:-/mnt/c/Users/ARUN/Desktop}"
     if [ -d "/mnt/c/Users/ARUN/Desktop" ]; then
-        cp -f "${OUT_DIR}/${zip_name}" "/mnt/c/Users/ARUN/Desktop/${zip_name}"
-        cp -f "${OUT_DIR}/${zip_name}" "/mnt/c/Users/ARUN/Desktop/${KERNEL_NAME}-${DEVICE}-${variant_label}.zip"
-        echo "  Copied to Desktop: C:\Users\ARUN\Desktop\${zip_name}"
-        echo "  Copied to Desktop: C:\Users\ARUN\Desktop\${KERNEL_NAME}-${DEVICE}-${variant_label}.zip"
-    fi
-    if [ -d "/mnt/c/Users/ARUN/Downloads" ]; then
-        cp -f "${OUT_DIR}/${zip_name}" "/mnt/c/Users/ARUN/Downloads/${zip_name}"
-        cp -f "${OUT_DIR}/${zip_name}" "/mnt/c/Users/ARUN/Downloads/${KERNEL_NAME}-${DEVICE}-${variant_label}.zip"
+        mkdir -p "${dest_dir}"
+        rm -f "${dest_dir}/${KERNEL_NAME}-${DEVICE}-Universal-${variant_label}-"*.zip "${dest_dir}/${KERNEL_NAME}-${DEVICE}-${variant_label}.zip"
+        cp -f "${OUT_DIR}/${zip_name}" "${dest_dir}/${zip_name}"
+        echo "  Copied to: ${dest_dir}/${zip_name}"
     fi
     cd "${ROOT_DIR}"
 }
@@ -164,6 +194,20 @@ case "$BUILD_TARGET" in
     noksu)
         build_kernel "noksu"
         package_variant "noksu"
+        ;;
+    uv-ksu)
+        build_kernel "uv-ksu"
+        package_variant "uv-ksu"
+        ;;
+    uv-noksu)
+        build_kernel "uv-noksu"
+        package_variant "uv-noksu"
+        ;;
+    uv)
+        build_kernel "uv-ksu"
+        package_variant "uv-ksu"
+        build_kernel "uv-noksu"
+        package_variant "uv-noksu"
         ;;
     all|both|*)
         build_kernel "ksu"

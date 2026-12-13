@@ -166,6 +166,8 @@ static void _ab_buslevel_update(struct kgsl_pwrctrl *pwr,
  * Apply thermal and max/min limits first.  Then force the level with a
  * constraint if one exists.
  */
+extern bool ignis_uv_enabled;
+
 static unsigned int _adjust_pwrlevel(struct kgsl_pwrctrl *pwr, int level,
 					struct kgsl_pwr_constraint *pwrc,
 					int popp)
@@ -200,9 +202,15 @@ static unsigned int _adjust_pwrlevel(struct kgsl_pwrctrl *pwr, int level,
 		max_pwrlevel = pwr->active_pwrlevel;
 
 	if (level < max_pwrlevel)
-		return max_pwrlevel;
+		level = max_pwrlevel;
 	if (level > min_pwrlevel)
-		return min_pwrlevel;
+		level = min_pwrlevel;
+
+	if (unlikely(ignis_uv_enabled)) {
+		while (level < min_pwrlevel &&
+		       pwr->pwrlevels[level].gpu_freq > 490000000)
+			level++;
+	}
 
 	return level;
 }
